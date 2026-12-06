@@ -29,6 +29,8 @@ class LifeCacheViewModel(app: Application) : AndroidViewModel(app) {
 
     var screen by mutableStateOf(if (store.onboarded) Screen.HOME else Screen.ONBOARDING)
     var trailOn by mutableStateOf(store.trailOn)
+    var lockOn by mutableStateOf(store.appLock)
+    var feedback by mutableStateOf<Map<String, Boolean>>(store.loadFeedback())
     var loading by mutableStateOf(false)
     var graph by mutableStateOf<ExperienceGraph?>(null)
     var reconstruction by mutableStateOf<Reconstruction?>(null)
@@ -99,6 +101,27 @@ class LifeCacheViewModel(app: Application) : AndroidViewModel(app) {
         message = if (on) "Location trail on (about every 15 min)" else "Location trail off"
     }
 
+    fun setAppLock(on: Boolean) {
+        if (on && !com.lifecache.security.AppLock.available(getApplication<Application>())) {
+            message = "Set up a screen lock or fingerprint in your phone settings first"
+            return
+        }
+        store.appLock = on; lockOn = on
+        message = if (on) "App lock on" else "App lock off"
+    }
+
+    /** Save the user's verdict on an inferred entry and refresh the open timeline in place. */
+    fun giveFeedback(entryId: String, verdict: Boolean?) {
+        store.setFeedback(entryId, verdict)
+        feedback = store.loadFeedback()
+        val g = graph ?: return
+        val epId = reconstruction?.episodeId ?: return
+        val fb = feedback
+        viewModelScope.launch {
+            reconstruction = withContext(Dispatchers.Default) { engine.reconstructEpisode(epId, g, query, fb) } ?: reconstruction
+        }
+    }
+
     fun exportText(): String? = reconstruction?.let { com.lifecache.data.TimelineExporter.toText(it, engine.fmt) }
 
     private val voice = com.lifecache.ingest.VoiceCapture(app)
@@ -123,14 +146,15 @@ class LifeCacheViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    fun clearDevice() { store.clearAll(); reports = emptyList(); rebuild() }
+    fun clearDevice() { store.clearAll(); feedback = emptyMap(); reports = emptyList(); rebuild() }
 
     fun ask(q: String = query) {
         val g = graph ?: return
         query = q
         viewModelScope.launch {
             loading = true
-            reconstruction = withContext(Dispatchers.Default) { engine.reconstruct(q, g) }
+            val fb = feedback
+            reconstruction = withContext(Dispatchers.Default) { engine.reconstruct(q, g, feedback = fb) }
             loading = false
             screen = Screen.TIMELINE
         }
@@ -139,7 +163,8 @@ class LifeCacheViewModel(app: Application) : AndroidViewModel(app) {
     fun openEpisode(id: String) {
         val g = graph ?: return
         viewModelScope.launch {
-            reconstruction = withContext(Dispatchers.Default) { engine.reconstructEpisode(id, g, query) }
+            val fb = feedback
+            reconstruction = withContext(Dispatchers.Default) { engine.reconstructEpisode(id, g, query, fb) }
             screen = Screen.TIMELINE
         }
     }

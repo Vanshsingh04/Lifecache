@@ -1,0 +1,32 @@
+name: Android CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Unit tests
+        run: ./gradlew testDebugUnitTest
+      - name: Debug APK
+        run: ./gradlew assembleDebug
+      - name: Release APK (signed only if secrets are set)
+        env:
+          LC_KEYSTORE: ${{ secrets.LC_KEYSTORE_PATH }}
+          LC_KEYSTORE_PASSWORD: ${{ secrets.LC_KEYSTORE_PASSWORD }}
+          LC_KEY_ALIAS: ${{ secrets.LC_KEY_ALIAS }}
+          LC_KEY_PASSWORD: ${{ secrets.LC_KEY_PASSWORD }}
+        run: ./gradlew assembleRelease
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lifecache-apks
+          path: app/build/outputs/apk/**/*.apk

@@ -103,6 +103,7 @@ fun TimelineScreen(vm: LifeCacheViewModel) {
                 }
             }
         }
+        if (r.signalCount > 0) item { TrustPanel(r) }
         if (r.entries.isNotEmpty()) item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(selected = filter == null, onClick = { filter = null }, label = { Text("All ${r.entries.size}") })
@@ -183,10 +184,14 @@ private fun EntryRow(e: TimelineEntry, vm: LifeCacheViewModel) {
                     e.place?.let { Text("Place: $it", color = LC.Text2, fontSize = 12.sp) }
                     val g = vm.graph
                     if (g != null) {
+                        EvidenceThumbs(e.evidenceIds.mapNotNull { g.byId[it] })
                         Text("Evidence:", color = LC.Accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp))
                         e.evidenceIds.mapNotNull { g.byId[it] }.take(8).forEach { s ->
                             Text("• ${s.type.label}: ${s.signal.title} (${fmt.hm(s.time)}, ${s.signal.source})", color = LC.Text2, fontSize = 11.sp)
                         }
+                    }
+                    if (e.provenance != Provenance.DIRECT) {
+                        FeedbackButtons(e.id, vm.feedback[e.id]) { verdict -> vm.giveFeedback(e.id, verdict) }
                     }
                 } else Text("Tap for reasoning & evidence", color = LC.Text2.copy(alpha = 0.6f), fontSize = 10.sp, modifier = Modifier.padding(top = 4.dp))
             }
