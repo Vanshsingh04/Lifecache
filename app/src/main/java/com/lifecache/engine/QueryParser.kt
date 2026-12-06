@@ -63,8 +63,10 @@ class QueryParser(private val zone: ZoneId) {
             if (wd != null) {
                 val target = weekdays.getValue(wd.groupValues[2])
                 val strict = wd.groupValues[1] in setOf("last", "previous", "past")
+                // "on Saturday" asked on a Saturday means last week's Saturday; only "this Saturday" means today.
+                val sameDay = target == today.dayOfWeek && wd.groupValues[1] != "this"
                 var d = today
-                if (strict) d = d.minusDays(1)
+                if (strict || sameDay) d = d.minusDays(1)
                 while (d.dayOfWeek != target) d = d.minusDays(1)
                 day = d
                 label = (if (strict) "last " else "") + target.name.lowercase().replaceFirstChar { it.uppercase() }

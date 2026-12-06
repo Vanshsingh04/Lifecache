@@ -89,15 +89,23 @@ object Clusterer {
             .maxByOrNull { (_, v) -> v.sumOf { if (it.type == SignalType.LOCATION) 0.5 else 1.0 } }
             ?.value?.first()?.place
 
+    /**
+     * Gives a place to signals that have no GPS of their own (screenshots, app use, messages).
+     * A signal inherits only when the neighbours on both sides agree, or when there is a neighbour on one side only.
+     * If the user was at A before and at B after, the place in between is honestly unknown, so nothing is inherited.
+     * A signal with its own GPS that matches no known place (in transit) never inherits.
+     */
     private fun inheritPlaces(ep: Episode) {
         val s = ep.signals.sortedBy { it.time }
+        fun near(x: AlignedSignal, a: AlignedSignal) = kotlin.math.abs(x.time - a.time) <= 45 * MIN
         for ((i, a) in s.withIndex()) {
-            if (a.place != null) continue
-            val before = s.subList(0, i).lastOrNull { it.place != null && !it.inheritedPlace && !it.locationOutlier }
-            val after = s.subList(i + 1, s.size).firstOrNull { it.place != null && !it.inheritedPlace && !it.locationOutlier }
-            val pick = listOfNotNull(before, after)
-                .filter { kotlin.math.abs(it.time - a.time) <= 45 * MIN }
-                .minByOrNull { kotlin.math.abs(it.time - a.time) }
+            if (a.place != null || a.usableGeo) continue
+            val before = s.subList(0, i).lastOrNull { it.place != null && !it.inheritedPlace && !it.locationOutlier }?.takeIf { near(it, a) }
+            val after = s.subList(i + 1, s.size).firstOrNull { it.place != null && !it.inheritedPlace && !it.locationOutlier }?.takeIf { near(it, a) }
+            val pick = when {
+                before != null && after != null -> if (before.place?.id == after.place?.id) before else null
+                else -> before ?: after
+            }
             if (pick != null) {
                 a.place = pick.place
                 a.inheritedPlace = true

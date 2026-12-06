@@ -141,12 +141,60 @@ class LifeCacheEngine(val zone: ZoneId = ZoneId.systemDefault()) {
 object PlanChecker {
     private val cancelRx = Regex("cancel|postpon|resched|called off|not happening", RegexOption.IGNORE_CASE)
     private val lateRx = Regex("running late|late by|delayed|be late|start(ing)? late", RegexOption.IGNORE_CASE)
+    private val weak = setOf("the", "and", "for", "you", "are", "will", "with", "this", "that", "has", "have", "been",
+        "not", "our", "your", "today", "tomorrow", "now", "all", "its", "can", "get")
+
+    /** Distance from the planned venue beyond which a GPS fix shows the user was somewhere else. */
+    private const val ELSEWHERE_KM = 1.0
+
+    /** Signals inside the plan's time slot (with 30 min slack either side). */
+    fun inWindow(p: AlignedSignal, ep: Episode): List<AlignedSignal> {
+        val pEnd = p.endTime ?: (p.time + HOUR)
+        return ep.signals.filter { it.time in (p.time - 30 * MIN)..(pEnd + 30 * MIN) }
+    }
+
+    /** True if a message names a place (at least two name words, or all of them). */
+    fun mentions(m: AlignedSignal, place: Place): Boolean {
+        val t = PlaceBook.tokens(m.signal.detail + " " + m.signal.title)
+        val name = PlaceBook.tokens(place.name)
+        return name.isNotEmpty() && (name.intersect(t).size >= 2 || t.containsAll(name))
+    }
+
+    /** True if a message is about this plan: it shares a meaningful word with the plan's title or venue. */
+    fun refersTo(m: AlignedSignal, p: AlignedSignal): Boolean {
+        fun words(s: String) = PlaceBook.tokens(s).filter { it.length >= 3 && it !in weak }.toSet()
+        val plan = words(p.signal.title + " " + (p.signal.meta["location"] ?: ""))
+        return words(m.signal.detail + " " + m.signal.title).intersect(plan).isNotEmpty()
+    }
+
+    /**
+     * Evidence that the planned event actually took place. A GPS fix far from the planned venue is evidence of
+     * being elsewhere, so it never counts. If most located evidence in the slot is far from the venue and no
+     * message announced a move there, the user was somewhere else and nothing in the slot supports the plan.
+     */
+    fun support(p: AlignedSignal, ep: Episode, allEvidence: List<AlignedSignal>): List<AlignedSignal> {
+        val inWin = inWindow(p, ep)
+        val venue = p.place ?: return inWin
+        fun far(s: AlignedSignal) = s.usableGeo && Geo.distanceKm(venue, s.signal) > ELSEWHERE_KM
+        val located = inWin.filter { it.usableGeo }
+        val farOnes = located.filter { far(it) }
+        if (located.isNotEmpty() && farOnes.size * 2 > located.size) {
+            val pEnd = p.endTime ?: (p.time + HOUR)
+            val elsewhere = farOnes.mapNotNull { it.place }.groupBy { it.id }.maxByOrNull { it.value.size }?.value?.first()
+            val announced = elsewhere != null && allEvidence.any {
+                it.type == SignalType.MESSAGE && it.time in (p.time - DAY)..pEnd && mentions(it, elsewhere)
+            }
+            if (!announced) return emptyList()
+        }
+        return inWin.filter { !(it.type == SignalType.LOCATION && far(it)) }
+    }
 
     fun check(ep: Episode, allEvidence: List<AlignedSignal>, fmt: Fmt): List<Contradiction> {
         val out = mutableListOf<Contradiction>()
         for (p in ep.plans) {
             val pEnd = p.endTime ?: (p.time + HOUR)
-            val inWin = ep.signals.filter { it.time in (p.time - 30 * MIN)..(pEnd + 30 * MIN) }
+            val inWin = inWindow(p, ep)
+            val support = support(p, ep, allEvidence)
             val msgs = allEvidence.filter {
                 it.type == SignalType.MESSAGE && it.time in (p.time - DAY)..pEnd
             }
@@ -154,16 +202,13 @@ object PlanChecker {
             val dominant = inWin.filter { !it.inheritedPlace && !it.locationOutlier }
                 .mapNotNull { it.place }.groupBy { it.id }.maxByOrNull { it.value.size }
 
-            val happened = inWin.size >= 2
+            val happened = support.size >= 2
 
             // Venue mismatch (only meaningful if the event actually happened)
             if (happened && planPlace != null && dominant != null) {
                 val d = dominant.value.first()
                 if (d.id != planPlace.id && Geo.distanceKm(d, planPlace) > 0.15) {
-                    val confirmMsg = msgs.firstOrNull { m ->
-                        val t = PlaceBook.tokens(m.signal.detail + " " + m.signal.title)
-                        PlaceBook.tokens(d.name).intersect(t).size >= 2 || t.containsAll(PlaceBook.tokens(d.name))
-                    }
+                    val confirmMsg = msgs.firstOrNull { m -> mentions(m, d) }
                     val extra = confirmMsg?.let { " Consistent with message from ${it.signal.meta["contact"] ?: "contact"} at ${fmt.hm(it.time)}: \"${it.signal.detail.take(70)}\"." } ?: ""
                     out += Contradiction(
                         id = "venue_${p.id}",
@@ -175,12 +220,12 @@ object PlanChecker {
                 }
             }
 
-            // Cancellation messages
-            msgs.firstOrNull { cancelRx.containsMatchIn(it.signal.detail) }?.let { m ->
-                if (inWin.size >= 2) {
+            // Cancellation messages (only those that are about this plan)
+            msgs.firstOrNull { cancelRx.containsMatchIn(it.signal.detail) && refersTo(it, p) }?.let { m ->
+                if (happened) {
                     out += Contradiction(
                         "cancel_${p.id}", ContradictionKind.MESSAGE_VS_PLAN,
-                        "Message at ${fmt.hm(m.time)} suggests '${p.signal.title}' was cancelled, yet ${inWin.size} signals were captured during it.",
+                        "Message at ${fmt.hm(m.time)} suggests '${p.signal.title}' was cancelled, yet ${support.size} signals were captured during it.",
                         listOf(p.id, m.id),
                         "Evidence shows the event went ahead; the message likely referred to something else or was reversed."
                     )
@@ -198,7 +243,7 @@ object PlanChecker {
             }
 
             // Schedule shift
-            val core = inWin.filter { it.time >= p.time - 15 * MIN }
+            val core = support.filter { it.time >= p.time - 15 * MIN }
             val evPlaceId = dominant?.key ?: planPlace?.id
             val actualStart = core.firstOrNull { evPlaceId != null && it.place?.id == evPlaceId && !it.inheritedPlace }?.time
                 ?: core.firstOrNull { it.type == SignalType.PHOTO || it.type == SignalType.VOICE_NOTE }?.time
