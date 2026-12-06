@@ -52,14 +52,16 @@ class LifeCacheViewModel(app: Application) : AndroidViewModel(app) {
 
     fun rebuild() = viewModelScope.launch {
         loading = true
-        val g = withContext(Dispatchers.Default) {
+        // Build off the main thread, but only write Compose state back on the main thread.
+        val (list, g) = withContext(Dispatchers.Default) {
             val all = mutableListOf<Signal>()
             if (store.demoMode) all += DemoData.generate(ZonedDateTime.now(engine.zone))
             all += store.loadIngested()
             all += store.loadLive()
-            signals = all.distinctBy { it.id }
-            engine.build(signals, if (store.demoMode) DemoData.places else emptyList())
+            val unique = all.distinctBy { it.id }
+            unique to engine.build(unique, if (store.demoMode) DemoData.places else emptyList())
         }
+        signals = list
         graph = g
         loading = false
     }

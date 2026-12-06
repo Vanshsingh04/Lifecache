@@ -61,6 +61,9 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.3")
     implementation("androidx.work:work-runtime-ktx:2.9.0")
     implementation("androidx.biometric:biometric:1.1.0")
+    // biometric 1.1.0 pulls in fragment 1.2.5, whose FragmentActivity rejects the request codes used by
+    // rememberLauncherForActivityResult ("Can only use lower 16 bits for requestCode"). Fragment 1.3.0+ fixes it.
+    implementation("androidx.fragment:fragment-ktx:1.6.2")
     implementation("androidx.exifinterface:exifinterface:1.3.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     testImplementation("junit:junit:4.13.2")

@@ -18,6 +18,9 @@ A native Android app (Kotlin, Jetpack Compose) with a deterministic on-device en
 
 ## Standout features
 - Confirm or reject any AI-inferred entry; the engine remembers and re-scores.
+- Cross-signal reasoning: a message that names a new venue explains the inferred move and narrows its time window.
+- Every direct entry says which other sources corroborate it and how that sets its confidence.
+- A cancelled plan stays cancelled even when the phone was active elsewhere during the slot (GPS elsewhere is not proof).
 - Real photo thumbnails inside each entry's evidence list.
 - Trust breakdown card: share of direct, inferred and planned entries, conflicts resolved, user corrections.
 - Optional biometric app lock; SQLite storage; no internet permission.

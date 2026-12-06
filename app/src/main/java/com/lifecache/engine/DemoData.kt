@@ -119,14 +119,16 @@ object DemoData {
 
         // ================= YESTERDAY — team meeting at cafe =================
         val y = today.minusDays(1)
-        add(SignalType.CALENDAR, y, 17, 30, "Hackathon team sync", endMin = 60, meta = mapOf("location" to "Cafe Mocha"))
-        ping(y, 16, 50, HOME)
-        ping(y, 17, 32, CAFE)
-        add(SignalType.DOCUMENT, y, 17, 40, "LifeCache_Architecture.docx", "Edited", meta = mapOf("action" to "modified"))
-        add(SignalType.PHOTO, y, 17, 55, "IMG_2101.jpg", "Whiteboard sketch", p = CAFE, meta = mapOf("exifTime" to t(y, 17, 55).toString()))
-        add(SignalType.VOICE_NOTE, y, 18, 5, "Meeting_notes.m4a", endMin = 9)
-        add(SignalType.APP_ACTIVITY, y, 18, 40, "PhonePe", endMin = 1, meta = mapOf("app" to "PhonePe"))
-        ping(y, 19, 20, HOME)
+        // When yesterday was the party Saturday, hold the sync in the afternoon so the two scenarios don't overlap.
+        val h = if (y == sat) -3 else 0
+        add(SignalType.CALENDAR, y, 17 + h, 30, "Hackathon team sync", endMin = 60, meta = mapOf("location" to "Cafe Mocha"))
+        ping(y, 16 + h, 50, HOME)
+        ping(y, 17 + h, 32, CAFE)
+        add(SignalType.DOCUMENT, y, 17 + h, 40, "LifeCache_Architecture.docx", "Edited", meta = mapOf("action" to "modified"))
+        add(SignalType.PHOTO, y, 17 + h, 55, "IMG_2101.jpg", "Whiteboard sketch", p = CAFE, meta = mapOf("exifTime" to t(y, 17 + h, 55).toString()))
+        add(SignalType.VOICE_NOTE, y, 18 + h, 5, "Meeting_notes.m4a", endMin = 9)
+        add(SignalType.APP_ACTIVITY, y, 18 + h, 40, "PhonePe", endMin = 1, meta = mapOf("app" to "PhonePe"))
+        ping(y, 19 + h, 20, HOME)
 
         return out
     }

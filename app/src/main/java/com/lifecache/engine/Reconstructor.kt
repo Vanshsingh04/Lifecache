@@ -30,12 +30,16 @@ class Reconstructor(private val g: ExperienceGraph, private val fmt: Fmt) {
                 lastLocPlace = key
             }
             val (title, desc) = narrate(s)
+            val (conf, backers) = corroborated(s, sigs)
+            val backedBy = if (backers.isEmpty()) " No other source type within 15 min, so confidence is the source reliability alone."
+            else " Corroborated by " + backers.joinToString(", ") { "${it.type.label.lowercase()} at ${fmt.hm(it.time)}" } +
+                " (independent source types within 15 min), giving ${Fmt.pct(conf)}."
             val e = TimelineEntry(
                 id = "d_${s.id}", time = s.time, endTime = s.endTime, title = title, description = desc,
-                provenance = Provenance.DIRECT, confidence = corroborated(s, sigs), signalType = s.type,
+                provenance = Provenance.DIRECT, confidence = conf, signalType = s.type,
                 evidenceIds = listOf(s.id), place = s.place?.name,
                 reasoning = "Observed directly in ${s.type.label.lowercase()} (${s.signal.source}). Source reliability ${Fmt.pct(s.reliability)}." +
-                    (if (s.inheritedPlace) " Place inferred from neighbouring signals." else ""),
+                    backedBy + (if (s.inheritedPlace) " Place inferred from neighbouring signals." else ""),
                 flags = s.notes.toList()
             )
             entries += e
@@ -118,14 +122,14 @@ class Reconstructor(private val g: ExperienceGraph, private val fmt: Fmt) {
 
     // ---------------------------------------------------------------- confidence
     /** Noisy-OR corroboration: independent sources near the same moment raise confidence. */
-    private fun corroborated(s: AlignedSignal, sigs: List<AlignedSignal>): Double {
+    private fun corroborated(s: AlignedSignal, sigs: List<AlignedSignal>): Pair<Double, List<AlignedSignal>> {
         val support = sigs.filter {
             it !== s && it.type != s.type && abs(it.time - s.time) <= 15 * MIN &&
                 (it.place == null || s.place == null || it.place?.id == s.place?.id)
-        }.groupBy { it.type }.map { (_, v) -> v.maxOf { it.reliability } }
+        }.groupBy { it.type }.map { (_, v) -> v.maxByOrNull { it.reliability }!! }.sortedBy { it.time }
         var miss = 1 - s.reliability
-        for (r in support) miss *= (1 - 0.3 * r)
-        return (1 - miss).coerceIn(0.05, 0.99)
+        for (b in support) miss *= (1 - 0.3 * b.reliability)
+        return (1 - miss).coerceIn(0.05, 0.99) to support
     }
 
     private fun overallConfidence(sigs: List<AlignedSignal>, cs: List<Contradiction>): Double {
@@ -175,12 +179,20 @@ class Reconstructor(private val g: ExperienceGraph, private val fmt: Fmt) {
             if (a.place!!.id == b.place!!.id) continue
             val d = Geo.distanceKm(a.place!!, b.place!!)
             val lastAtA = sigs.filter { it.time < b.time && it.place?.id == a.place!!.id }.maxOf { it.time }
-            val ws = lastAtA; val we = b.time
+            // A message naming the destination inside the window (e.g. "venue changed to Seminar Hall")
+            // explains the move and narrows when it can have started.
+            val trigger = sigs.filter { it.type == SignalType.MESSAGE && it.time in lastAtA..b.time && PlanChecker.mentions(it, b.place!!) }
+                .maxByOrNull { it.time }
+            val ws = trigger?.time ?: lastAtA; val we = b.time
+            val because = trigger?.let {
+                " Prompted by a message from ${it.signal.meta["contact"] ?: "a contact"} at ${fmt.hm(it.time)} naming ${b.place!!.name}, so the move started after ${fmt.hm(it.time)}."
+            } ?: ""
             out += TimelineEntry(
                 "i_move_${b.id}", ws + (we - ws) / 2, null, "Moved to ${b.place!!.name}",
-                "Last signal at ${a.place!!.name} at ${fmt.hm(lastAtA)}, next at ${b.place!!.name} at ${fmt.hm(b.time)} (${Fmt.km(d)} apart).",
-                Provenance.INFERRED, windowConfidence(we - ws, 0.92), SignalType.LOCATION, listOf(a.id, b.id),
-                reasoning = "Rule: PLACE TRANSITION — consecutive evidence at two different places.",
+                "Last signal at ${a.place!!.name} at ${fmt.hm(lastAtA)}, next at ${b.place!!.name} at ${fmt.hm(b.time)} (${Fmt.km(d)} apart).$because",
+                Provenance.INFERRED, windowConfidence(we - ws, 0.92), SignalType.LOCATION, listOfNotNull(a.id, trigger?.id, b.id),
+                reasoning = "Rule: PLACE TRANSITION — consecutive evidence at two different places" +
+                    (if (trigger != null) ", with a message that names the destination." else "."),
                 place = b.place!!.name, windowStart = ws, windowEnd = we
             )
         }
@@ -209,8 +221,12 @@ class Reconstructor(private val g: ExperienceGraph, private val fmt: Fmt) {
 
     private fun planOutcome(p: AlignedSignal, ep: Episode): TimelineEntry {
         val pEnd = p.endTime ?: (p.time + HOUR)
-        val inWin = ep.signals.filter { it.time in (p.time - 30 * MIN)..(pEnd + 30 * MIN) }
+        val inWin = PlanChecker.support(p, ep, g.evidence)
         val cancelled = g.contradictions.any { it.id == "cancel_${p.id}" && inWin.size < 2 }
+        val elsewhere = PlanChecker.inWindow(p, ep)
+            .filter { it.usableGeo && !it.inheritedPlace && it.place != null && it.place?.id != p.place?.id }
+            .groupBy { it.place!!.id }.maxByOrNull { it.value.size }?.value?.first()?.place
+            ?.takeIf { p.place != null && Geo.distanceKm(it, p.place!!) > 1.0 }
         val loc = p.signal.meta["location"]
         val planned = "Planned ${fmt.hm(p.time)}–${fmt.hm(pEnd)}${loc?.let { " at $it" } ?: ""}"
         if (inWin.size >= 2) {
@@ -231,14 +247,16 @@ class Reconstructor(private val g: ExperienceGraph, private val fmt: Fmt) {
         if (cancelled) {
             return TimelineEntry(
                 "i_plan_${p.id}", p.time, pEnd, "${p.signal.title} likely cancelled",
-                "$planned. A message mentions cancellation and no device activity was recorded in the slot.",
+                "$planned. A message mentions cancellation and nothing on the phone shows you at the event" +
+                    (elsewhere?.let { "; GPS places you at ${it.name} during the slot." } ?: "."),
                 Provenance.INFERRED, 0.7, SignalType.CALENDAR, listOf(p.id),
                 reasoning = "Rule: CANCELLATION — explicit message + absence of evidence.", place = loc
             )
         }
         return TimelineEntry(
             "p_${p.id}", p.time, pEnd, "Scheduled: ${p.signal.title}",
-            "$planned. No photo, audio, location or app activity confirms it happened.",
+            "$planned. No photo, audio, location or app activity confirms it happened" +
+                (elsewhere?.let { "; GPS places you at ${it.name} during the slot." } ?: "."),
             Provenance.PLANNED, 0.3, SignalType.CALENDAR, listOf(p.id),
             reasoning = "Calendar entries record intent, not occurrence. Shown separately until evidence appears.",
             place = loc
