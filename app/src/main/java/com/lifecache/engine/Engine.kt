@@ -54,7 +54,7 @@ class LifeCacheEngine(val zone: ZoneId = ZoneId.systemDefault()) {
 
     fun parse(query: String, now: ZonedDateTime = ZonedDateTime.now(zone)): ParsedQuery = parser.parse(query, now)
 
-    fun reconstruct(query: String, g: ExperienceGraph, now: ZonedDateTime = ZonedDateTime.now(zone)): Reconstruction {
+    fun reconstruct(query: String, g: ExperienceGraph, now: ZonedDateTime = ZonedDateTime.now(zone), feedback: Map<String, Boolean> = emptyMap()): Reconstruction {
         val pq = parser.parse(query, now)
         val ranked = rank(pq, g)
         if (ranked.isEmpty()) {
@@ -78,13 +78,33 @@ class LifeCacheEngine(val zone: ZoneId = ZoneId.systemDefault()) {
             if (pq.rangeLabel == null && pq.keywords.isEmpty()) append("most recent activity")
             append(" (score ${"%.1f".format(score)})")
         }
-        return Reconstructor(g, fmt).build(best, pq, alternatives, why)
+        return applyFeedback(Reconstructor(g, fmt).build(best, pq, alternatives, why), feedback)
     }
 
-    fun reconstructEpisode(episodeId: String, g: ExperienceGraph, query: String): Reconstruction? {
+    fun reconstructEpisode(episodeId: String, g: ExperienceGraph, query: String, feedback: Map<String, Boolean> = emptyMap()): Reconstruction? {
         val ep = g.episodes.firstOrNull { it.id == episodeId } ?: return null
         val pq = parser.parse(query, ZonedDateTime.now(zone))
-        return Reconstructor(g, fmt).build(ep, pq, emptyList(), "Selected manually")
+        return applyFeedback(Reconstructor(g, fmt).build(ep, pq, emptyList(), "Selected manually"), feedback)
+    }
+
+    /**
+     * Human-in-the-loop correction: a confirmed inference is treated as near-certain, a rejected one is kept
+     * visible but marked and given minimal confidence. Direct evidence is never altered by feedback.
+     */
+    private fun applyFeedback(r: Reconstruction, fb: Map<String, Boolean>): Reconstruction {
+        if (fb.isEmpty()) return r
+        var up = 0
+        var down = 0
+        val entries = r.entries.map { e ->
+            if (e.provenance == Provenance.DIRECT) return@map e
+            when (fb[e.id]) {
+                true -> { up++; e.copy(confidence = maxOf(e.confidence, 0.97), flags = e.flags + "Confirmed by you", reasoning = e.reasoning + " You confirmed this.") }
+                false -> { down++; e.copy(confidence = 0.05, flags = e.flags + "Rejected by you", reasoning = e.reasoning + " You marked this as wrong.") }
+                null -> e
+            }
+        }
+        if (up + down == 0) return r
+        return r.copy(entries = entries, confidence = (r.confidence + 0.01 * up - 0.03 * down).coerceIn(0.05, 0.99))
     }
 
     private fun rank(pq: ParsedQuery, g: ExperienceGraph): List<Pair<Episode, Double>> {

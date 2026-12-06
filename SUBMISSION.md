@@ -16,6 +16,12 @@ A native Android app (Kotlin, Jetpack Compose) with a deterministic on-device en
 4. Reconstruct a timeline of DIRECT, INFERRED and PLANNED entries, each with a confidence score, a named rule and its evidence.
 5. Handle contradictions (venue mismatch, cancelled plan, late start, impossible travel, timestamp skew, duplicates) and state how each was resolved.
 
+## Standout features
+- Confirm or reject any AI-inferred entry; the engine remembers and re-scores.
+- Real photo thumbnails inside each entry's evidence list.
+- Trust breakdown card: share of direct, inferred and planned entries, conflicts resolved, user corrections.
+- Optional biometric app lock; SQLite storage; no internet permission.
+
 ## Requirement coverage
 | Required | Delivered |
 | --- | --- |
@@ -44,3 +50,15 @@ Place names for real data come from known places, calendar locations, or are aut
 5. Graph screen: tap a node to see its links.
 6. Ask about the DBMS lab: "likely cancelled" instead of a false event.
 7. Dictate a moment note live and ask about it.
+
+## App Development track: form answers
+| Field | Answer |
+| --- | --- |
+| Platform | Android (minSdk 26, targetSdk 34) |
+| Framework | Native Android: Kotlin 1.9, Jetpack Compose, Material 3 |
+| Backend and APIs | None, by design (on-device). Internal API: the LifeCacheEngine Kotlin interface. Uses Android platform APIs listed below |
+| Database | SQLite (SQLiteOpenHelper), table `signals` with indexes; SharedPreferences for settings; app-private, backup off |
+| Authentication | No accounts. Optional biometric / device-credential app lock (BiometricPrompt), re-locks after 30 s in background |
+| Device capabilities and APIs | MediaStore, ExifInterface, CalendarContract, SMS provider, NotificationListenerService, UsageStatsManager, LocationManager, WorkManager, Storage Access Framework, SpeechRecognizer, BiometricPrompt, share sheet |
+| Architecture | MVVM, one-way data flow; pure-Kotlin engine (align, cluster, reconstruct, plan checks, offline query parser); ingestion, data and security layers. See docs/ARCHITECTURE.md |
+| Deployment and build | Gradle 8.7 wrapper, AGP 8.5.2, R8 release build, env-var signing, GitHub Actions CI (tests + debug + release APK), sideloaded APK. See docs/BUILD.md |

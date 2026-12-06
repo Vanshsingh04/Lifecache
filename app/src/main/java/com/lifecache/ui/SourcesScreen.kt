@@ -107,6 +107,13 @@ fun SourcesScreen(vm: LifeCacheViewModel) {
             }
             androidx.compose.material3.Switch(checked = vm.trailOn, onCheckedChange = { vm.setTrail(it) })
         }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("App lock", color = LC.Text, fontSize = 14.sp)
+                Text("Ask for fingerprint, face or phone PIN when opening LifeCache", color = LC.Text2, fontSize = 11.sp)
+            }
+            androidx.compose.material3.Switch(checked = vm.lockOn, onCheckedChange = { vm.setAppLock(it) })
+        }
         Button(onClick = { vm.ingest() }, enabled = !vm.loading, modifier = Modifier.fillMaxWidth().height(52.dp)) {
             Icon(Icons.Filled.Refresh, null); Spacer(Modifier.width(8.dp)); Text("Ingest last 30 days from this device")
         }
