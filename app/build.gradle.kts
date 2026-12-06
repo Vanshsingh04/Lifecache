@@ -4,7 +4,7 @@ plugins {
 }
 
 // Release signing comes from environment variables so no secret is ever committed.
-val keystorePath: String? = System.getenv("LC_KEYSTORE")
+val keystorePath: String? = System.getenv("LC_KEYSTORE")?.takeIf { it.isNotBlank() }
 
 android {
     namespace = "com.lifecache"
